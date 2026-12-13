@@ -1,0 +1,23 @@
+[package]
+name = "io-env"
+description = "I/O-free environment requests for Rust"
+version = "0.1.0"
+authors = ["Clément DOUIN (soywod) <pimalaya.org@posteo.net>"]
+rust-version = "1.87"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+categories = ["asynchronous", "config", "no-std"]
+keywords = ["pimalaya", "io-free", "environment", "sans-io", "no-std"]
+homepage = "https://pimalaya.org"
+documentation = "https://docs.rs/io-env/latest/io_env"
+repository = "https://github.com/pimalaya/io-env"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+io-free = { version = "0.1", default-features = false }
+
+[patch.crates-io]
+io-free = { git = "https://github.com/pimalaya/io-free", branch = "master" }
