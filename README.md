@@ -80,6 +80,8 @@ fn main() {
 
 ## Usage
 
+A coroutine imports `io_env::EnvAsk` with its bound: the method it calls on `Io` comes from `EnvAsk`, and rustc finds it only with the trait in scope (E0599 otherwise).
+
 See documentation at [docs.rs](https://docs.rs/io-env/latest/io_env).
 
 ## Examples
