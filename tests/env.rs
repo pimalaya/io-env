@@ -1,8 +1,10 @@
-//! # Environment request
+//! # Environment requests
 //!
 //! The variable asked reaches the host and its value the coroutine, an
 //! unset variable is no error, a value that is not valid Unicode reaches
-//! the coroutine as its error, and the request forwards through a layer.
+//! the coroutine as its error, the host's name and the process's id reach
+//! the coroutine, and the requests forward through a layer, alone or as
+//! the group.
 
 use std::{
     error::Error,
@@ -191,4 +193,117 @@ fn the_vocabulary_forwards_the_request() {
 
     assert_eq!(output, Ok(Some(String::from("/home/alice"))));
     assert_eq!(asked, ["HOME"]);
+}
+
+vocab! {
+    Machine, MachineYield, MachineOutput {
+        Env(group env_group),
+    }
+}
+
+vocab! {
+    Counted, CountedYield, CountedOutput {
+        Env(group env_group),
+        Count(Count),
+    }
+}
+
+/// Reads the host's name, the process's id and `HOME` through a
+/// vocabulary bound by the capability only.
+async fn identity<V: EnvIo>(io: Io<V>) -> (String, u32, Result<Option<String>, EnvGetError>) {
+    let hostname = io.env_hostname_get().await;
+    let pid = io.env_pid_get().await;
+    let home = get(io, "HOME").await;
+    (hostname, pid, home)
+}
+
+/// Runs `coroutine` over [`Machine`], answering the whole group from a
+/// canned machine, `alice-laptop` running process 4242, and counts the
+/// requests it answered.
+fn machine<F: Future>(coroutine: F) -> (F::Output, usize) {
+    let coroutine = pin!(coroutine);
+    let mut pump = Pump::<Machine, _, _>::new(coroutine, ReadBufferNone::default());
+    let mut asked = 0;
+
+    let output = loop {
+        match pump.resume() {
+            PumpState::Yielded {
+                request: MachineYield::Env(ask),
+                answer,
+            } => {
+                asked += 1;
+
+                match ask {
+                    EnvYield::Get(name) => match lookup(&name) {
+                        Ok(value) => answer.reply(MachineOutput::Env(EnvOutput::Get(Ok(value)))),
+                        Err(err) => answer.fail::<EnvGet>(err),
+                    },
+                    EnvYield::HostnameGet(()) => {
+                        let hostname = String::from("alice-laptop");
+                        answer.reply(MachineOutput::Env(EnvOutput::HostnameGet(hostname)));
+                    }
+                    EnvYield::PidGet(()) => {
+                        answer.reply(MachineOutput::Env(EnvOutput::PidGet(4242)));
+                    }
+                }
+            }
+            PumpState::Complete(output) => break output,
+        }
+    };
+
+    (output, asked)
+}
+
+#[test]
+fn the_name_and_the_pid_reach_the_coroutine() {
+    let ((hostname, pid, home), asked) = machine(identity(Io::<Machine>::new()));
+
+    assert_eq!(hostname, "alice-laptop");
+    assert_eq!(pid, 4242);
+    assert_eq!(home, Ok(Some(String::from("/home/alice"))));
+    assert_eq!(asked, 3);
+}
+
+/// A layer over `Counted` answering the counts itself and passing the
+/// group down with the group's own `forward`, `inner` pinned by the caller.
+async fn group_counter<F: Future>(inner: Pin<&mut F>) -> F::Output {
+    let mut pump = Pump::<Counted, _, _>::new(inner, ReadBufferNone::default());
+    let mut count = 0;
+
+    loop {
+        match pump.resume() {
+            PumpState::Yielded {
+                request: ask,
+                answer,
+            } => match ask {
+                CountedYield::Env(ask) => ask.forward(Io::<Machine>::new(), answer).await,
+                CountedYield::Count(()) => {
+                    count += 1;
+                    answer.reply(CountedOutput::Count(count));
+                }
+            },
+            PumpState::Complete(output) => break output,
+        }
+    }
+}
+
+#[test]
+fn the_group_forwards_from_a_vocabulary_embedding_it() {
+    let inner = async {
+        let io = Io::<Counted>::new();
+        let identity = identity(io).await;
+        let raw = get(io, "RAW").await;
+        let count = io.r#yield::<Count, _, _>((), |count| count).await;
+        (identity, raw, count)
+    };
+
+    let inner = pin!(inner);
+    let (((hostname, pid, home), raw, count), asked) = machine(group_counter(inner));
+
+    assert_eq!(hostname, "alice-laptop");
+    assert_eq!(pid, 4242);
+    assert_eq!(home, Ok(Some(String::from("/home/alice"))));
+    assert_eq!(raw, Err(EnvGetError::NotUnicode));
+    assert_eq!(count, 1);
+    assert_eq!(asked, 4);
 }

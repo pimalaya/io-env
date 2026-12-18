@@ -3,14 +3,17 @@
 
 //! # io-env
 //!
-//! The environment request of [io-free] coroutines: one variable of the
-//! host's environment ([`EnvGet`]), so a coroutine reads none of its own
-//! and stays `no_std`. The request only: a host performs it (io-env-std,
-//! say), a layer may answer it as a coroutine (a canned environment in a
-//! test).
+//! The environment requests of [io-free] coroutines: one variable of the
+//! host's environment ([`EnvGet`]), the host's name ([`EnvHostnameGet`])
+//! and the current process's id ([`EnvPidGet`]), so a coroutine reads none
+//! of its own and stays `no_std`. The requests only: a host performs them
+//! (io-env-std, say), a layer may answer them as a coroutine (a canned
+//! environment in a test).
 //!
-//! The request routes to the slot [`EnvSlot`]. A coroutine asks it through
-//! [`EnvAsk`] on its [`Io`] token, bound by [`Yields<EnvGet>`].
+//! The requests belong to the [`Env`] group and to the slot [`EnvSlot`],
+//! so one module serves the environment. A coroutine asks them through
+//! [`EnvAsk`] on its [`Io`] token, bound by the requests it needs
+//! ([`EnvIo`], or [`Yields`]).
 //!
 //! ## Values
 //!
@@ -19,16 +22,21 @@
 //! coroutine reading such a value as unset takes `.ok().flatten()` of the
 //! reply.
 //!
+//! The host's name and the process's id never fail: a host whose name is
+//! not valid Unicode answers an empty name. Both are read when the request
+//! is answered, so a coroutine asks them where it uses them.
+//!
 //! ## Hosts
 //!
-//! A host matches the request, alone or in a vocabulary, and answers with
-//! [`Answer::reply`], or fails it with [`Answer::fail`] ([`EnvGet`] is
-//! [`Fallible`] with [`EnvGetError`]).
+//! A host matches the group's sum ([`EnvYield`]), a request alone or a
+//! vocabulary embedding them, and answers with [`Answer::reply`], or fails
+//! a read with [`Answer::fail`] ([`EnvGet`] is [`Fallible`] with
+//! [`EnvGetError`]).
 //!
 //! ## Layers
 //!
-//! The request passes one level down ([`Forward`]), its reply going up as
-//! is.
+//! Every request passes one level down ([`Forward`]), its reply going up
+//! as is.
 //!
 //! [io-free]: https://docs.rs/io-free
 //! [`Answer::fail`]: io_free::pump::Answer::fail
@@ -36,7 +44,7 @@
 //! [`Fallible`]: io_free::vocab::Fallible
 //! [`Forward`]: io_free::forward::Forward
 //! [`Io`]: io_free::io::Io
-//! [`Yields<EnvGet>`]: io_free::vocab::Yields
+//! [`Yields`]: io_free::vocab::Yields
 
 extern crate alloc;
 
@@ -51,13 +59,15 @@ use io_free::{
     io::{AsIs, Io},
     pump::Answer,
     slot::Route,
+    vocab,
     vocab::{Fallible, Request, Vocab, Yields},
 };
 
 /// The future of an environment request whose reply is handed over as is.
 pub type EnvYielding<V, Q, T> = Yielding<V, Q, AsIs<Result<T, EnvGetError>>>;
 
-/// The slot of the environment request.
+/// The slot of every environment request: one module serves the
+/// environment.
 pub enum EnvSlot {}
 
 /// Why an environment variable set on the host could not be read.
@@ -95,32 +105,97 @@ impl Fallible for EnvGet {
     }
 }
 
-/// The environment request goes to [`EnvSlot`].
-impl Route for EnvGet {
-    type Slot = EnvSlot;
+/// Reads the host's name, when the request is answered.
+///
+/// A name that is not valid Unicode answers an empty string.
+pub enum EnvHostnameGet {}
+
+impl Request for EnvHostnameGet {
+    type Params = ();
+    type Output<'a> = String;
 }
 
-/// The reply owns its data: it goes up as is.
-impl Forward for EnvGet {
-    fn forward<V, W, B>(
-        io: Io<V>,
-        ask: String,
-        answer: Answer<'_, W, B>,
-    ) -> impl Future<Output = ()>
-    where
-        V: Yields<Self>,
-        W: Yields<Self>,
-        B: HostBuffers,
-    {
-        owned::<Self, _, _, _, _>(io, ask, answer)
+/// Reads the id of the host's current process, when the request is
+/// answered.
+pub enum EnvPidGet {}
+
+impl Request for EnvPidGet {
+    type Params = ();
+    type Output<'a> = u32;
+}
+
+/// Every environment request: what a host with an environment answers.
+pub trait EnvIo: Yields<EnvGet> + Yields<EnvHostnameGet> + Yields<EnvPidGet> {}
+
+impl<V> EnvIo for V where V: Yields<EnvGet> + Yields<EnvHostnameGet> + Yields<EnvPidGet> {}
+
+vocab! {
+    Env, EnvYield, EnvOutput {
+        Get(EnvGet),
+        HostnameGet(EnvHostnameGet),
+        PidGet(EnvPidGet),
     }
 }
 
-/// The environment request, asked through the [`Io`] token.
+/// The [`Env`] group of requests, for a vocabulary entry: the variables,
+/// the host's name and the process's id.
+///
+/// Embedded by an entry written `Env(group io_env::env_group)`.
+#[macro_export]
+macro_rules! env_group {
+    (@yield) => { $crate::EnvYield };
+    (@output $a:lifetime) => { $crate::EnvOutput<$a> };
+    (@embed $io:tt, $($args:tt)*) => {
+        $io::vocab!(@embed $crate::Env, [
+            $crate::EnvGet,
+            $crate::EnvHostnameGet,
+            $crate::EnvPidGet,
+        ], $($args)*);
+    };
+}
+
+/// Every environment request goes to [`EnvSlot`].
+macro_rules! env_route {
+    ($($q:ty),* $(,)?) => {
+        $(
+            impl Route for $q {
+                type Slot = EnvSlot;
+            }
+        )*
+    };
+}
+
+env_route!(EnvGet, EnvHostnameGet, EnvPidGet);
+
+/// Environment replies own their data: they go up as is.
+macro_rules! forward_owned {
+    ($($q:ty),* $(,)?) => {
+        $(
+            impl Forward for $q {
+                fn forward<V, W, B>(
+                    io: Io<V>,
+                    ask: Self::Params,
+                    answer: Answer<'_, W, B>,
+                ) -> impl Future<Output = ()>
+                where
+                    V: Yields<Self>,
+                    W: Yields<Self>,
+                    B: HostBuffers,
+                {
+                    owned::<Self, _, _, _, _>(io, ask, answer)
+                }
+            }
+        )*
+    };
+}
+
+forward_owned!(EnvGet, EnvHostnameGet, EnvPidGet);
+
+/// The environment requests, asked through the [`Io`] token.
 ///
 /// Implemented for every `Io`: bring it in scope (`use io_env::EnvAsk`) and
-/// ask `io.env_get(...)`, which holds when the vocabulary yields
-/// [`EnvGet`].
+/// ask `io.env_get(...)`, `io.env_hostname_get()` or `io.env_pid_get()`;
+/// each holds when the vocabulary yields its request.
 pub trait EnvAsk: Copy {
     /// The vocabulary the token asks over.
     type Vocab: Vocab;
@@ -132,6 +207,16 @@ pub trait EnvAsk: Copy {
     fn env_get(self, name: String) -> EnvYielding<Self::Vocab, EnvGet, Option<String>>
     where
         Self::Vocab: Yields<EnvGet>;
+
+    /// Reads the host's name, empty when it is not valid Unicode.
+    fn env_hostname_get(self) -> Yielding<Self::Vocab, EnvHostnameGet, AsIs<String>>
+    where
+        Self::Vocab: Yields<EnvHostnameGet>;
+
+    /// Reads the id of the host's current process.
+    fn env_pid_get(self) -> Yielding<Self::Vocab, EnvPidGet, AsIs<u32>>
+    where
+        Self::Vocab: Yields<EnvPidGet>;
 }
 
 impl<V: Vocab> EnvAsk for Io<V> {
@@ -142,5 +227,65 @@ impl<V: Vocab> EnvAsk for Io<V> {
         V: Yields<EnvGet>,
     {
         Yielding::new(name, |value| value)
+    }
+
+    fn env_hostname_get(self) -> Yielding<V, EnvHostnameGet, AsIs<String>>
+    where
+        V: Yields<EnvHostnameGet>,
+    {
+        Yielding::new((), |hostname| hostname)
+    }
+
+    fn env_pid_get(self) -> Yielding<V, EnvPidGet, AsIs<u32>>
+    where
+        V: Yields<EnvPidGet>,
+    {
+        Yielding::new((), |pid| pid)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use io_free::{
+        slot::Route,
+        vocab,
+        vocab::{Request, Yields},
+    };
+
+    use crate::{Env, EnvGet, EnvHostnameGet, EnvIo, EnvPidGet, EnvSlot};
+
+    /// A request of this test alone, beside the embedded group.
+    enum Mark {}
+
+    impl Request for Mark {
+        type Params = &'static str;
+        type Output<'a> = ();
+    }
+
+    vocab! {
+        App, AppYield, AppOutput {
+            Env(group env_group),
+            Mark(Mark),
+        }
+    }
+
+    /// Every environment request routes to the one env slot.
+    #[test]
+    fn every_request_routes_to_the_env_slot() {
+        fn slot<Q: Route<Slot = EnvSlot>>() {}
+
+        slot::<EnvGet>();
+        slot::<EnvHostnameGet>();
+        slot::<EnvPidGet>();
+
+        fn group<V: Yields<EnvGet> + Yields<EnvHostnameGet> + Yields<EnvPidGet>>() {}
+
+        group::<Env>();
+        group::<App>();
+
+        fn capability<V: EnvIo>() {}
+
+        capability::<Env>();
+        capability::<App>();
     }
 }

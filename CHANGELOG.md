@@ -12,3 +12,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added the environment request, carved out of io-free's `env` module: `EnvGet`, failing with `EnvGetError`, routed to the `EnvSlot` slot.
 
   Paths `io_free::env::*` become `io_env::*`, and `io_free::slot::Env` becomes `io_env::EnvSlot`. The `Io` method `env_get` comes with the `EnvAsk` trait, `EnvYielding` names its future, and `EnvGet` implements io-free's `Fallible`, so a host fails it with `Answer::fail`.
+
+- Added the host's identity requests `EnvHostnameGet` (the host's name, empty when not valid Unicode) and `EnvPidGet` (the current process's id), asked with `EnvAsk::env_hostname_get` and `EnvAsk::env_pid_get`. The three requests form the new `Env` group, with its `env_group!` macro and the `EnvIo` capability; a module serving `EnvGet` alone still fills `EnvSlot`.

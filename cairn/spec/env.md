@@ -6,11 +6,11 @@ status: current
 
 # Environment
 
-The environment request of io-env, how a coroutine asks it, how it fails and how it passes through a layer. A host performs it (io-env-std), a layer may answer it as a coroutine (a canned environment); io-free knows none of it.
+The environment requests of io-env, how a coroutine asks them, how they fail and how they pass through a layer. A host performs them (io-env-std), a layer may answer them as a coroutine (a canned environment); io-free knows none of them.
 
-### Requirement: The request lives at the crate root
+### Requirement: The requests live at the crate root
 
-`EnvGet`, its error `EnvGetError` and `EnvSlot` SHALL live at the crate root. A coroutine SHALL ask it through `EnvAsk::env_get`, implemented for every `io_free::io::Io`, bound by `io_free::vocab::Yields<EnvGet>`. The request SHALL route to `EnvSlot`. No module SHALL re-export another's items.
+`EnvGet`, `EnvHostnameGet`, `EnvPidGet`, the error `EnvGetError`, the `Env` group with its `env_group!` macro, the `EnvIo` capability and `EnvSlot` SHALL live at the crate root. A coroutine SHALL ask them through `EnvAsk` (`env_get`, `env_hostname_get`, `env_pid_get`), implemented for every `io_free::io::Io`, bound by `EnvIo` or by `io_free::vocab::Yields` of the requests it asks. `EnvIo` SHALL hold every request of the group. Every request SHALL route to `EnvSlot`, so one module serves the environment, and the group SHALL embed in a vocabulary as `Env(group io_env::env_group)`. A module serving `EnvGet` alone SHALL still fill the slot. No module SHALL re-export another's items.
 
 #### Scenario: A variable read
 - GIVEN a coroutine reading `HOME`
@@ -36,11 +36,25 @@ The environment request of io-env, how a coroutine asks it, how it fails and how
 - WHEN a coroutine asks it through `EnvGet`
 - THEN it gets `Ok(None)`, no error
 
-### Requirement: The request forwards
+### Requirement: The host's identity is asked of the host
 
-`EnvGet` SHALL implement `io_free::forward::Forward`, its reply going up as is.
+`EnvHostnameGet` SHALL answer the host's name as a `String`, an empty one when the name is not valid Unicode, and `EnvPidGet` the id of the host's current process as a `u32`. Neither SHALL fail. Both SHALL be read when the host answers, so a coroutine asks them where it uses them, never takes them as parameters (owner ruling of 2026-12-18, io-free cairn/changes/family-migration).
+
+#### Scenario: A unique file name
+- GIVEN a coroutine naming a Maildir file after the host and the process
+- WHEN it asks `EnvHostnameGet` and `EnvPidGet` of a host `alice-laptop` running process 4242
+- THEN it gets `alice-laptop` and `4242`
+
+### Requirement: Every environment request forwards
+
+`EnvGet`, `EnvHostnameGet` and `EnvPidGet` SHALL implement `io_free::forward::Forward`, their replies going up as is, so the group's sum forwards from any vocabulary embedding it.
 
 #### Scenario: A layer over a coroutine reading the environment
 - GIVEN a layer answering requests of its own and forwarding `EnvGet` below
 - WHEN its inner coroutine reads a variable set, one not valid Unicode and one unset
 - THEN each name reaches the host below, and each reply, the error included, the inner coroutine as the host gave it
+
+#### Scenario: A layer forwarding the group
+- GIVEN a layer answering requests of its own and forwarding the `Env` group below
+- WHEN its inner coroutine asks the host's name, the process's id and a variable
+- THEN each request reaches the host below, and each reply the inner coroutine as the host gave it
