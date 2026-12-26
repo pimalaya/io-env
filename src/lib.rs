@@ -4,11 +4,12 @@
 //! # io-env
 //!
 //! The environment requests of [io-free] coroutines: one variable of the
-//! host's environment ([`EnvGet`]), the host's name ([`EnvHostnameGet`])
-//! and the current process's id ([`EnvPidGet`]), so a coroutine reads none
-//! of its own and stays `no_std`. The requests only: a host performs them
-//! (io-env-std, say), a layer may answer them as a coroutine (a canned
-//! environment in a test).
+//! host's environment ([`EnvGet`]), the user's home directory
+//! ([`EnvHomeGet`]), the host's name ([`EnvHostnameGet`]) and the current
+//! process's id ([`EnvPidGet`]), so a coroutine reads none of its own and
+//! stays `no_std`. The requests only: a host performs them (io-env-std,
+//! say), a layer may answer them as a coroutine (a canned environment in a
+//! test).
 //!
 //! The requests belong to the [`Env`] group and to the slot [`EnvSlot`],
 //! so one module serves the environment. A coroutine asks them through
@@ -22,6 +23,11 @@
 //! coroutine reading such a value as unset takes `.ok().flatten()` of the
 //! reply.
 //!
+//! The home directory is the one the host knows for the user, which a
+//! service or a cleared environment leaves out of the `HOME` variable: a
+//! coroutine looking for the user's files asks [`EnvHomeGet`], never that
+//! variable.
+//!
 //! The host's name and the process's id never fail: a host whose name is
 //! not valid Unicode answers an empty name. Both are read when the request
 //! is answered, so a coroutine asks them where it uses them.
@@ -30,8 +36,8 @@
 //!
 //! A host matches the group's sum ([`EnvYield`]), a request alone or a
 //! vocabulary embedding them, and answers with [`Answer::reply`], or fails
-//! a read with [`Answer::fail`] ([`EnvGet`] is [`Fallible`] with
-//! [`EnvGetError`]).
+//! a read with [`Answer::fail`] ([`EnvGet`] and [`EnvHomeGet`] are
+//! [`Fallible`] with [`EnvGetError`]).
 //!
 //! ## Layers
 //!
@@ -70,7 +76,8 @@ pub type EnvYielding<V, Q, T> = Yielding<V, Q, AsIs<Result<T, EnvGetError>>>;
 /// environment.
 pub enum EnvSlot {}
 
-/// Why an environment variable set on the host could not be read.
+/// Why an environment variable set on the host, or the user's home
+/// directory, could not be read.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum EnvGetError {
     /// The value is not valid Unicode.
@@ -105,6 +112,24 @@ impl Fallible for EnvGet {
     }
 }
 
+/// Reads the user's home directory, never empty: `None` when the host
+/// knows none, an [`EnvGetError`] when it is not valid Unicode.
+pub enum EnvHomeGet {}
+
+impl Request for EnvHomeGet {
+    type Params = ();
+    type Output<'a> = Result<Option<String>, EnvGetError>;
+}
+
+/// A read fails with an [`EnvGetError`].
+impl Fallible for EnvHomeGet {
+    type Error = EnvGetError;
+
+    fn fail<'a>(err: EnvGetError) -> Self::Output<'a> {
+        Err(err)
+    }
+}
+
 /// Reads the host's name, when the request is answered.
 ///
 /// A name that is not valid Unicode answers an empty string.
@@ -125,20 +150,27 @@ impl Request for EnvPidGet {
 }
 
 /// Every environment request: what a host with an environment answers.
-pub trait EnvIo: Yields<EnvGet> + Yields<EnvHostnameGet> + Yields<EnvPidGet> {}
+pub trait EnvIo:
+    Yields<EnvGet> + Yields<EnvHomeGet> + Yields<EnvHostnameGet> + Yields<EnvPidGet>
+{
+}
 
-impl<V> EnvIo for V where V: Yields<EnvGet> + Yields<EnvHostnameGet> + Yields<EnvPidGet> {}
+impl<V> EnvIo for V where
+    V: Yields<EnvGet> + Yields<EnvHomeGet> + Yields<EnvHostnameGet> + Yields<EnvPidGet>
+{
+}
 
 vocab! {
     Env, EnvYield, EnvOutput {
         Get(EnvGet),
+        HomeGet(EnvHomeGet),
         HostnameGet(EnvHostnameGet),
         PidGet(EnvPidGet),
     }
 }
 
 /// The [`Env`] group of requests, for a vocabulary entry: the variables,
-/// the host's name and the process's id.
+/// the home directory, the host's name and the process's id.
 ///
 /// Embedded by an entry written `Env(group io_env::env_group)`.
 #[macro_export]
@@ -148,6 +180,7 @@ macro_rules! env_group {
     (@embed $io:tt, $($args:tt)*) => {
         $io::vocab!(@embed $crate::Env, [
             $crate::EnvGet,
+            $crate::EnvHomeGet,
             $crate::EnvHostnameGet,
             $crate::EnvPidGet,
         ], $($args)*);
@@ -165,7 +198,7 @@ macro_rules! env_route {
     };
 }
 
-env_route!(EnvGet, EnvHostnameGet, EnvPidGet);
+env_route!(EnvGet, EnvHomeGet, EnvHostnameGet, EnvPidGet);
 
 /// Environment replies own their data: they go up as is.
 macro_rules! forward_owned {
@@ -189,13 +222,13 @@ macro_rules! forward_owned {
     };
 }
 
-forward_owned!(EnvGet, EnvHostnameGet, EnvPidGet);
+forward_owned!(EnvGet, EnvHomeGet, EnvHostnameGet, EnvPidGet);
 
 /// The environment requests, asked through the [`Io`] token.
 ///
 /// Implemented for every `Io`: bring it in scope (`use io_env::EnvAsk`) and
-/// ask `io.env_get(...)`, `io.env_hostname_get()` or `io.env_pid_get()`;
-/// each holds when the vocabulary yields its request.
+/// ask `io.env_get(...)`, `io.env_home_get()`, `io.env_hostname_get()` or
+/// `io.env_pid_get()`; each holds when the vocabulary yields its request.
 pub trait EnvAsk: Copy {
     /// The vocabulary the token asks over.
     type Vocab: Vocab;
@@ -207,6 +240,11 @@ pub trait EnvAsk: Copy {
     fn env_get(self, name: String) -> EnvYielding<Self::Vocab, EnvGet, Option<String>>
     where
         Self::Vocab: Yields<EnvGet>;
+
+    /// Reads the user's home directory, `None` when the host knows none.
+    fn env_home_get(self) -> EnvYielding<Self::Vocab, EnvHomeGet, Option<String>>
+    where
+        Self::Vocab: Yields<EnvHomeGet>;
 
     /// Reads the host's name, empty when it is not valid Unicode.
     fn env_hostname_get(self) -> Yielding<Self::Vocab, EnvHostnameGet, AsIs<String>>
@@ -227,6 +265,13 @@ impl<V: Vocab> EnvAsk for Io<V> {
         V: Yields<EnvGet>,
     {
         Yielding::new(name, |value| value)
+    }
+
+    fn env_home_get(self) -> EnvYielding<V, EnvHomeGet, Option<String>>
+    where
+        V: Yields<EnvHomeGet>,
+    {
+        Yielding::new((), |home| home)
     }
 
     fn env_hostname_get(self) -> Yielding<V, EnvHostnameGet, AsIs<String>>
@@ -252,7 +297,7 @@ mod tests {
         vocab::{Request, Yields},
     };
 
-    use crate::{Env, EnvGet, EnvHostnameGet, EnvIo, EnvPidGet, EnvSlot};
+    use crate::{Env, EnvGet, EnvHomeGet, EnvHostnameGet, EnvIo, EnvPidGet, EnvSlot};
 
     /// A request of this test alone, beside the embedded group.
     enum Mark {}
@@ -275,10 +320,15 @@ mod tests {
         fn slot<Q: Route<Slot = EnvSlot>>() {}
 
         slot::<EnvGet>();
+        slot::<EnvHomeGet>();
         slot::<EnvHostnameGet>();
         slot::<EnvPidGet>();
 
-        fn group<V: Yields<EnvGet> + Yields<EnvHostnameGet> + Yields<EnvPidGet>>() {}
+        fn group<V>()
+        where
+            V: Yields<EnvGet> + Yields<EnvHomeGet> + Yields<EnvHostnameGet> + Yields<EnvPidGet>,
+        {
+        }
 
         group::<Env>();
         group::<App>();

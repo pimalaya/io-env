@@ -10,7 +10,7 @@ The environment requests of io-env, how a coroutine asks them, how they fail and
 
 ### Requirement: The requests live at the crate root
 
-`EnvGet`, `EnvHostnameGet`, `EnvPidGet`, the error `EnvGetError`, the `Env` group with its `env_group!` macro, the `EnvIo` capability and `EnvSlot` SHALL live at the crate root. A coroutine SHALL ask them through `EnvAsk` (`env_get`, `env_hostname_get`, `env_pid_get`), implemented for every `io_free::io::Io`, bound by `EnvIo` or by `io_free::vocab::Yields` of the requests it asks. `EnvIo` SHALL hold every request of the group. Every request SHALL route to `EnvSlot`, so one module serves the environment, and the group SHALL embed in a vocabulary as `Env(group io_env::env_group)`. A module serving `EnvGet` alone SHALL still fill the slot. No module SHALL re-export another's items.
+`EnvGet`, `EnvHomeGet`, `EnvHostnameGet`, `EnvPidGet`, the error `EnvGetError`, the `Env` group with its `env_group!` macro, the `EnvIo` capability and `EnvSlot` SHALL live at the crate root. A coroutine SHALL ask them through `EnvAsk` (`env_get`, `env_home_get`, `env_hostname_get`, `env_pid_get`), implemented for every `io_free::io::Io`, bound by `EnvIo` or by `io_free::vocab::Yields` of the requests it asks. `EnvIo` SHALL hold every request of the group. Every request SHALL route to `EnvSlot`, so one module serves the environment, and the group SHALL embed in a vocabulary as `Env(group io_env::env_group)`. A module serving `EnvGet` alone SHALL still fill the slot. No module SHALL re-export another's items.
 
 #### Scenario: A variable read
 - GIVEN a coroutine reading `HOME`
@@ -36,6 +36,15 @@ The environment requests of io-env, how a coroutine asks them, how they fail and
 - WHEN a coroutine asks it through `EnvGet`
 - THEN it gets `Ok(None)`, no error
 
+### Requirement: The home directory is asked of the host
+
+`EnvHomeGet` SHALL ask the user's home directory, answered never empty, `Ok(None)` when the host knows none, and `Err(EnvGetError::NotUnicode)` when it is not valid Unicode; it SHALL implement `io_free::vocab::Fallible` with `EnvGetError`. A coroutine looking for the user's files SHALL ask it rather than the `HOME` variable, which a service or a cleared environment does not hold.
+
+#### Scenario: A service with no HOME
+- GIVEN a host whose environment holds no `HOME`, the system naming the user's home `/var/lib/alice`
+- WHEN a coroutine asks `EnvHomeGet`
+- THEN it gets `/var/lib/alice`
+
 ### Requirement: The host's identity is asked of the host
 
 `EnvHostnameGet` SHALL answer the host's name as a `String`, an empty one when the name is not valid Unicode, and `EnvPidGet` the id of the host's current process as a `u32`. Neither SHALL fail. Both SHALL be read when the host answers, so a coroutine asks them where it uses them, never takes them as parameters (owner ruling of 2026-12-18, io-free cairn/changes/family-migration).
@@ -47,7 +56,7 @@ The environment requests of io-env, how a coroutine asks them, how they fail and
 
 ### Requirement: Every environment request forwards
 
-`EnvGet`, `EnvHostnameGet` and `EnvPidGet` SHALL implement `io_free::forward::Forward`, their replies going up as is, so the group's sum forwards from any vocabulary embedding it.
+`EnvGet`, `EnvHomeGet`, `EnvHostnameGet` and `EnvPidGet` SHALL implement `io_free::forward::Forward`, their replies going up as is, so the group's sum forwards from any vocabulary embedding it.
 
 #### Scenario: A layer over a coroutine reading the environment
 - GIVEN a layer answering requests of its own and forwarding `EnvGet` below

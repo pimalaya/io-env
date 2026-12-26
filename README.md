@@ -76,6 +76,7 @@ fn main() {
 
 - **One variable per request**: `EnvGet` asks a name, answered `None` when unset.
 - **No lossy value**: a value that is not valid Unicode fails with `EnvGetError::NotUnicode`, never passes for unset.
+- **Home directory**: `EnvHomeGet` answers the user's, as the host knows it, a service without `HOME` included.
 - **Host identity**: `EnvHostnameGet` and `EnvPidGet` answer the host's name and the current process's id, read when asked.
 - **One module**: the requests form the `Env` group, served by one module of an application's catalogue; a module serving `EnvGet` alone still fills the slot.
 - **Layers**: every request forwards one level down, its reply going up as is.

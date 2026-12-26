@@ -2,9 +2,9 @@
 //!
 //! The variable asked reaches the host and its value the coroutine, an
 //! unset variable is no error, a value that is not valid Unicode reaches
-//! the coroutine as its error, the host's name and the process's id reach
-//! the coroutine, and the requests forward through a layer, alone or as
-//! the group.
+//! the coroutine as its error, the home directory, the host's name and the
+//! process's id reach the coroutine, and the requests forward through a
+//! layer, alone or as the group.
 
 use std::{
     error::Error,
@@ -208,18 +208,18 @@ vocab! {
     }
 }
 
-/// Reads the host's name, the process's id and `HOME` through a
-/// vocabulary bound by the capability only.
+/// Reads the host's name, the process's id and the home directory through
+/// a vocabulary bound by the capability only.
 async fn identity<V: EnvIo>(io: Io<V>) -> (String, u32, Result<Option<String>, EnvGetError>) {
     let hostname = io.env_hostname_get().await;
     let pid = io.env_pid_get().await;
-    let home = get(io, "HOME").await;
+    let home = io.env_home_get().await;
     (hostname, pid, home)
 }
 
 /// Runs `coroutine` over [`Machine`], answering the whole group from a
-/// canned machine, `alice-laptop` running process 4242, and counts the
-/// requests it answered.
+/// canned machine, `alice-laptop` running process 4242 for a user whose
+/// home the system alone knows, and counts the requests it answered.
 fn machine<F: Future>(coroutine: F) -> (F::Output, usize) {
     let coroutine = pin!(coroutine);
     let mut pump = Pump::<Machine, _, _>::new(coroutine, ReadBufferNone::default());
@@ -238,6 +238,10 @@ fn machine<F: Future>(coroutine: F) -> (F::Output, usize) {
                         Ok(value) => answer.reply(MachineOutput::Env(EnvOutput::Get(Ok(value)))),
                         Err(err) => answer.fail::<EnvGet>(err),
                     },
+                    EnvYield::HomeGet(()) => {
+                        let home = Some(String::from("/var/lib/alice"));
+                        answer.reply(MachineOutput::Env(EnvOutput::HomeGet(Ok(home))));
+                    }
                     EnvYield::HostnameGet(()) => {
                         let hostname = String::from("alice-laptop");
                         answer.reply(MachineOutput::Env(EnvOutput::HostnameGet(hostname)));
@@ -255,12 +259,12 @@ fn machine<F: Future>(coroutine: F) -> (F::Output, usize) {
 }
 
 #[test]
-fn the_name_and_the_pid_reach_the_coroutine() {
+fn the_home_the_name_and_the_pid_reach_the_coroutine() {
     let ((hostname, pid, home), asked) = machine(identity(Io::<Machine>::new()));
 
     assert_eq!(hostname, "alice-laptop");
     assert_eq!(pid, 4242);
-    assert_eq!(home, Ok(Some(String::from("/home/alice"))));
+    assert_eq!(home, Ok(Some(String::from("/var/lib/alice"))));
     assert_eq!(asked, 3);
 }
 
@@ -302,7 +306,7 @@ fn the_group_forwards_from_a_vocabulary_embedding_it() {
 
     assert_eq!(hostname, "alice-laptop");
     assert_eq!(pid, 4242);
-    assert_eq!(home, Ok(Some(String::from("/home/alice"))));
+    assert_eq!(home, Ok(Some(String::from("/var/lib/alice"))));
     assert_eq!(raw, Err(EnvGetError::NotUnicode));
     assert_eq!(count, 1);
     assert_eq!(asked, 4);
