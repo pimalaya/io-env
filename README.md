@@ -2,7 +2,7 @@
 
 I/O-free environment requests for Rust
 
-The environment requests of [io-free](https://github.com/pimalaya/io-free) coroutines: one variable of the host's environment, the host's name and the current process's id. A protocol written on them reads no environment of its own and stays `no_std` and runtime-agnostic; a host performs them (io-env-std for std), or a layer answers them as a coroutine (a canned environment in a test).
+The environment requests of [io-free](https://github.com/io-free/io-free) coroutines: one variable of the host's environment, the host's name and the current process's id. A protocol written on them reads no environment of its own and stays `no_std` and runtime-agnostic; a host performs them (io-env-std for std), or a layer answers them as a coroutine (a canned environment in a test).
 
 ```rust
 use io_env::{EnvAsk, EnvGet, EnvGetError};
